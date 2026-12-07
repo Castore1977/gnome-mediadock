@@ -7,5 +7,10 @@
       <summary>Dock icon size</summary>
       <description>Size of application icons in the dock in pixels.</description>
     </key>
+    <key name="disable-overview-on-startup" type="b">
+      <default>true</default>
+      <summary>Start on desktop instead of Overview</summary>
+      <description>Skip the Activities Overview when logging into GNOME Shell and land directly on the desktop.</description>
+    </key>
   </schema>
 </schemalist>

@@ -34,6 +34,21 @@ export default class MediaDockPreferences extends ExtensionPreferences {
         settings.bind('icon-size', iconSizeRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         group.add(iconSizeRow);
         page.add(group);
+
+        const startupGroup = new Adw.PreferencesGroup({
+            title: 'Avvio della sessione',
+            description: 'Controlla cosa mostrare al login su GNOME.',
+        });
+
+        const startupRow = new Adw.SwitchRow({
+            title: 'Avvia sul desktop (salta Panoramica)',
+            subtitle: 'Mostra direttamente il desktop all’accesso invece della Panoramica delle attività.',
+        });
+
+        settings.bind('disable-overview-on-startup', startupRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        startupGroup.add(startupRow);
+        page.add(startupGroup);
+
         window.add(page);
     }
 }
