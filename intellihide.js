@@ -264,11 +264,15 @@ export class Intellihide {
         if (immediate) {
             actor.translation_y = targetY;
             actor.visible = !hide;
+            if (!hide)
+                this._dock.reposition();
             return;
         }
 
-        if (!hide)
+        if (!hide) {
             actor.show();
+            this._dock.reposition();
+        }
 
         actor.ease({
             translation_y: targetY,

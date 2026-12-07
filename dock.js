@@ -25,7 +25,8 @@ export class Dock {
         this._activeMenuManager = null;
         this._rebuildTimeoutId = 0;
         this._signalIds = [];
-        this._appButtons = new Map(); // appId -> { btn, app, dotsBox, mediaDot }
+        this._appButtons = new Map(); // appId -> { btn, app, runningDot, mediaDot }
+        this._lastValidRect = null;
 
         this._buildUi();
         this._connectSignals();
@@ -47,14 +48,36 @@ export class Dock {
     getRestingRect() {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor || !this._container)
-            return null;
+            return this._lastValidRect;
 
-        const [, natW] = this._container.get_preferred_width(-1);
-        const [, natH] = this._container.get_preferred_height(natW);
-        const width = Math.min(natW, monitor.width - 16);
-        const x = Math.round(monitor.x + (monitor.width - width) / 2);
-        const y = Math.round(monitor.y + monitor.height - natH);
-        return {x, y, width, height: natH};
+        let width = 0;
+        let height = 0;
+
+        if (this._container.visible) {
+            const [, natW] = this._container.get_preferred_width(-1);
+            const [, natH] = this._container.get_preferred_height(natW);
+            width = natW > 0 ? natW : this._container.width;
+            height = natH > 0 ? natH : this._container.height;
+        } else if (this._lastValidRect) {
+            width = this._lastValidRect.width;
+            height = this._lastValidRect.height;
+        } else {
+            const [, natW] = this._container.get_preferred_width(-1);
+            const [, natH] = this._container.get_preferred_height(natW);
+            width = natW;
+            height = natH;
+        }
+
+        if (width <= 0 || height <= 0)
+            return this._lastValidRect;
+
+        const clampedW = Math.min(Math.round(width), monitor.width - 16);
+        const clampedH = Math.round(height);
+        const x = Math.round(monitor.x + (monitor.width - clampedW) / 2);
+        const y = Math.round(monitor.y + monitor.height - clampedH);
+        const rect = {x, y, width: clampedW, height: clampedH};
+        this._lastValidRect = rect;
+        return rect;
     }
 
     _buildUi() {
@@ -69,6 +92,9 @@ export class Dock {
             reactive: true,
             child: this._bar,
         });
+
+        this._container.connect('notify::width', () => this._applyAllocatedCenter());
+        this._container.connect('notify::height', () => this._applyAllocatedCenter());
 
         this._container.connect('enter-event', () => {
             this._hovered = true;
@@ -435,11 +461,29 @@ export class Dock {
             this._tooltip.hide();
     }
 
+    _applyAllocatedCenter() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor || !this._container || !this._container.visible)
+            return;
+        const w = Math.round(this._container.width);
+        const h = Math.round(this._container.height);
+        if (w <= 0 || h <= 0)
+            return;
+        const x = Math.round(monitor.x + (monitor.width - w) / 2);
+        const y = Math.round(monitor.y + monitor.height - h);
+        this._lastValidRect = {x, y, width: w, height: h};
+        if (Math.round(this._container.x) !== x || Math.round(this._container.y) !== y)
+            this._container.set_position(x, y);
+    }
+
     reposition() {
+        if (!this._container || !this._container.visible)
+            return;
         const rect = this.getRestingRect();
         if (!rect)
             return;
-        this._container.set_position(rect.x, rect.y);
+        if (Math.round(this._container.x) !== rect.x || Math.round(this._container.y) !== rect.y)
+            this._container.set_position(rect.x, rect.y);
     }
 
     destroy() {
