@@ -1,0 +1,5 @@
+# Compiled schemas and build artifacts
+schemas/gschemas.compiled
+*.zip
+*.log
+.orchestrator/

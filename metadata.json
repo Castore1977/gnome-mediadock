@@ -1,0 +1,8 @@
+{
+  "uuid": "mediadock@enricob",
+  "name": "MediaDock",
+  "description": "Lightweight bottom dock with intellihide and hover MPRIS2 media controls for music and video applications.",
+  "shell-version": ["48", "49", "50", "51"],
+  "settings-schema": "org.gnome.shell.extensions.mediadock",
+  "version-name": "1.0"
+}

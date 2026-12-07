@@ -1,0 +1,158 @@
+/* MediaDock stylesheet — native GNOME Shell look */
+
+#mediadock-container {
+    padding: 0 0 8px 0;
+}
+
+.mediadock-bar {
+    background-color: rgba(28, 28, 30, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 18px;
+    padding: 6px 10px;
+    spacing: 4px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+}
+
+.mediadock-item-btn {
+    border-radius: 12px;
+    padding: 5px 6px 3px 6px;
+    transition-duration: 120ms;
+}
+
+.mediadock-item-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.mediadock-item-btn:active {
+    background-color: rgba(255, 255, 255, 0.22);
+}
+
+.mediadock-item-btn.focused {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.mediadock-item-box {
+    spacing: 3px;
+}
+
+.mediadock-dots-box {
+    spacing: 3px;
+    height: 5px;
+}
+
+.mediadock-running-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 99px;
+    background-color: rgba(255, 255, 255, 0.72);
+}
+
+.mediadock-running-dot.focused {
+    width: 12px;
+    background-color: #ffffff;
+}
+
+.mediadock-media-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 99px;
+    background-color: #3584e4;
+}
+
+.mediadock-media-dot.playing {
+    background-color: #33d17a;
+}
+
+.mediadock-separator {
+    width: 1px;
+    margin: 8px 5px;
+    background-color: rgba(255, 255, 255, 0.2);
+}
+
+.mediadock-tooltip {
+    background-color: rgba(24, 24, 26, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 4px 10px;
+    color: #ffffff;
+    font-size: 0.9em;
+    font-weight: 500;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* Hover Media Popup Card */
+.mediadock-media-popup {
+    background-color: rgba(28, 28, 30, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    padding: 10px 12px;
+    spacing: 10px;
+    width: 268px;
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
+}
+
+.mediadock-media-header {
+    spacing: 10px;
+}
+
+.mediadock-media-art-box {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.mediadock-media-art {
+    border-radius: 8px;
+}
+
+.mediadock-media-meta {
+    spacing: 2px;
+}
+
+.mediadock-media-title {
+    color: #ffffff;
+    font-size: 0.95em;
+    font-weight: 700;
+}
+
+.mediadock-media-artist {
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 0.85em;
+}
+
+.mediadock-media-controls {
+    spacing: 8px;
+    padding-top: 2px;
+}
+
+.mediadock-ctrl-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 99px;
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+    transition-duration: 100ms;
+}
+
+.mediadock-ctrl-btn:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.mediadock-ctrl-btn:active {
+    background-color: rgba(255, 255, 255, 0.28);
+}
+
+.mediadock-ctrl-btn:insensitive {
+    opacity: 0.35;
+}
+
+.mediadock-ctrl-btn.primary {
+    width: 38px;
+    height: 38px;
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.mediadock-ctrl-btn.primary:hover {
+    background-color: rgba(255, 255, 255, 0.28);
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.mediadock" path="/org/gnome/shell/extensions/mediadock/">
+    <key name="icon-size" type="i">
+      <default>48</default>
+      <range min="24" max="64"/>
+      <summary>Dock icon size</summary>
+      <description>Size of application icons in the dock in pixels.</description>
+    </key>
+  </schema>
+</schemalist>
