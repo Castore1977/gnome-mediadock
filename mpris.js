@@ -83,6 +83,16 @@ export class MprisManager {
             this._onPropertiesChanged.bind(this)
         );
 
+        this._seekedSubId = this._bus.signal_subscribe(
+            null,
+            MPRIS_PLAYER_IFACE,
+            'Seeked',
+            MPRIS_PATH,
+            null,
+            Gio.DBusSignalFlags.NONE,
+            this._onSeeked.bind(this)
+        );
+
         this._discoverExistingPlayers();
     }
 
@@ -95,6 +105,10 @@ export class MprisManager {
         if (this._propsSubId) {
             this._bus.signal_unsubscribe(this._propsSubId);
             this._propsSubId = 0;
+        }
+        if (this._seekedSubId) {
+            this._bus.signal_unsubscribe(this._seekedSubId);
+            this._seekedSubId = 0;
         }
         this._players.clear();
         this._ownerToBus.clear();
@@ -164,10 +178,16 @@ export class MprisManager {
             title: '',
             artist: '',
             artUrl: '',
+            trackId: '',
+            lengthUs: 0,
+            positionUs: 0,
+            positionTimestamp: 0,
+            rate: 1.0,
             canPlay: true,
             canPause: true,
             canGoNext: true,
             canGoPrevious: true,
+            canSeek: false,
             canControl: true,
             volume: null,
             updatedAt: Date.now(),
@@ -279,6 +299,29 @@ export class MprisManager {
         this._emitChanged();
     }
 
+    _onSeeked(_conn, senderName, _path, _iface, _sig, params) {
+        if (this._destroyed)
+            return;
+        const busName = this._ownerToBus.get(senderName);
+        if (!busName)
+            return;
+        const player = this._players.get(busName);
+        if (!player)
+            return;
+
+        try {
+            const [posUs] = params.deepUnpack();
+            if (typeof posUs === 'number' && Number.isFinite(posUs) && posUs >= 0) {
+                player.positionUs = posUs;
+                player.positionTimestamp = GLib.get_monotonic_time();
+                player.updatedAt = Date.now();
+                this._emitChanged();
+            }
+        } catch {
+            // Ignore malformed Seeked payload
+        }
+    }
+
     _applyProperties(player, ifaceName, propsVariant) {
         const dict = propsVariant.unpack();
         if (ifaceName === MPRIS_IFACE) {
@@ -289,8 +332,14 @@ export class MprisManager {
             return;
         }
 
-        if (dict.PlaybackStatus)
-            player.playbackStatus = unpackVariantValue(dict.PlaybackStatus) || 'Stopped';
+        if (dict.PlaybackStatus) {
+            const nextStatus = unpackVariantValue(dict.PlaybackStatus) || 'Stopped';
+            if (nextStatus !== player.playbackStatus && !dict.Position && player.positionTimestamp > 0) {
+                player.positionUs = this.getEstimatedPositionUs(player);
+                player.positionTimestamp = GLib.get_monotonic_time();
+            }
+            player.playbackStatus = nextStatus;
+        }
         if (dict.CanPlay)
             player.canPlay = Boolean(unpackVariantValue(dict.CanPlay));
         if (dict.CanPause)
@@ -299,8 +348,22 @@ export class MprisManager {
             player.canGoNext = Boolean(unpackVariantValue(dict.CanGoNext));
         if (dict.CanGoPrevious)
             player.canGoPrevious = Boolean(unpackVariantValue(dict.CanGoPrevious));
+        if (dict.CanSeek)
+            player.canSeek = Boolean(unpackVariantValue(dict.CanSeek));
         if (dict.CanControl)
             player.canControl = Boolean(unpackVariantValue(dict.CanControl));
+        if (dict.Rate) {
+            const rate = unpackVariantValue(dict.Rate);
+            if (typeof rate === 'number' && Number.isFinite(rate) && rate > 0)
+                player.rate = rate;
+        }
+        if (dict.Position) {
+            const pos = unpackVariantValue(dict.Position);
+            if (typeof pos === 'number' && Number.isFinite(pos) && pos >= 0) {
+                player.positionUs = pos;
+                player.positionTimestamp = GLib.get_monotonic_time();
+            }
+        }
         if (dict.Volume) {
             const vol = unpackVariantValue(dict.Volume);
             if (typeof vol === 'number' && Number.isFinite(vol) && vol >= 0)
@@ -308,6 +371,8 @@ export class MprisManager {
         }
 
         if (dict.Metadata) {
+            const prevTrackId = player.trackId;
+            const prevTitle = player.title;
             const meta = unpackVariantValue(dict.Metadata) || {};
             player.title = typeof meta['xesam:title'] === 'string' ? meta['xesam:title'] : '';
             const rawArtist = meta['xesam:artist'];
@@ -318,6 +383,23 @@ export class MprisManager {
             else
                 player.artist = '';
             player.artUrl = typeof meta['mpris:artUrl'] === 'string' ? meta['mpris:artUrl'] : '';
+
+            const rawLen = meta['mpris:length'];
+            player.lengthUs = (typeof rawLen === 'number' && Number.isFinite(rawLen) && rawLen > 0)
+                ? rawLen
+                : 0;
+
+            const rawTrackId = meta['mpris:trackid'];
+            player.trackId = (
+                typeof rawTrackId === 'string' &&
+                rawTrackId.startsWith('/') &&
+                rawTrackId !== '/org/mpris/MediaPlayer2/TrackList/NoTrack'
+            ) ? rawTrackId : '';
+
+            if (!dict.Position && (player.trackId !== prevTrackId || player.title !== prevTitle)) {
+                player.positionUs = 0;
+                player.positionTimestamp = GLib.get_monotonic_time();
+            }
         }
     }
 
@@ -476,6 +558,118 @@ export class MprisManager {
                     conn.call_finish(res);
                 } catch {
                     // Ignore if player rejects writable Volume
+                }
+            }
+        );
+    }
+
+    getEstimatedPositionUs(player) {
+        if (!player)
+            return 0;
+        let pos = player.positionUs || 0;
+        if (player.playbackStatus === 'Playing' && player.positionTimestamp > 0) {
+            const elapsedUs = Math.max(0, GLib.get_monotonic_time() - player.positionTimestamp);
+            pos += elapsedUs * (player.rate || 1.0);
+        }
+        if (player.lengthUs > 0)
+            pos = Math.min(pos, player.lengthUs);
+        return Math.max(0, Math.round(pos));
+    }
+
+    fetchPosition(busName, callback) {
+        if (this._destroyed || !busName)
+            return;
+        this._bus.call(
+            busName,
+            MPRIS_PATH,
+            PROPS_IFACE,
+            'Get',
+            new GLib.Variant('(ss)', [MPRIS_PLAYER_IFACE, 'Position']),
+            GLib.VariantType.new('(v)'),
+            Gio.DBusCallFlags.NONE,
+            2000,
+            null,
+            (conn, res) => {
+                if (this._destroyed)
+                    return;
+                const player = this._players.get(busName);
+                if (!player)
+                    return;
+                try {
+                    const [posVariant] = conn.call_finish(res).unpack();
+                    const posUs = unpackVariantValue(posVariant);
+                    if (typeof posUs === 'number' && Number.isFinite(posUs) && posUs >= 0) {
+                        player.positionUs = posUs;
+                        player.positionTimestamp = GLib.get_monotonic_time();
+                        callback?.(player);
+                    }
+                } catch {
+                    // Ignore if player does not implement Position
+                }
+            }
+        );
+    }
+
+    setPosition(busName, positionUs) {
+        if (this._destroyed || !busName)
+            return;
+        const player = this._players.get(busName);
+        if (!player || !player.canSeek)
+            return;
+
+        const maxUs = player.lengthUs > 0 ? player.lengthUs : positionUs;
+        const targetUs = Math.max(0, Math.min(maxUs, Math.round(positionUs)));
+        const currentUs = this.getEstimatedPositionUs(player);
+
+        player.positionUs = targetUs;
+        player.positionTimestamp = GLib.get_monotonic_time();
+
+        if (player.trackId) {
+            this._bus.call(
+                busName,
+                MPRIS_PATH,
+                MPRIS_PLAYER_IFACE,
+                'SetPosition',
+                new GLib.Variant('(ox)', [player.trackId, targetUs]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                2000,
+                null,
+                (conn, res) => {
+                    try {
+                        conn.call_finish(res);
+                    } catch {
+                        // Fallback to relative Seek if SetPosition is rejected
+                        this.seek(busName, targetUs - currentUs);
+                    }
+                }
+            );
+        } else {
+            this.seek(busName, targetUs - currentUs);
+        }
+    }
+
+    seek(busName, offsetUs) {
+        if (this._destroyed || !busName)
+            return;
+        const delta = Math.round(offsetUs);
+        if (!Number.isFinite(delta) || delta === 0)
+            return;
+        this._bus.call(
+            busName,
+            MPRIS_PATH,
+            MPRIS_PLAYER_IFACE,
+            'Seek',
+            new GLib.Variant('(x)', [delta]),
+            null,
+            Gio.DBusCallFlags.NONE,
+            2000,
+            null,
+            (conn, res) => {
+                try {
+                    conn.call_finish(res);
+                } catch {
+                    // Ignore if player rejects Seek
                 }
             }
         );

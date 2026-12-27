@@ -121,6 +121,39 @@
     font-size: 0.85em;
 }
 
+/* Progress / Seek Bar Row */
+.mediadock-progress-row {
+    spacing: 6px;
+}
+
+.mediadock-progress-slider {
+    height: 16px;
+    -barlevel-height: 4px;
+    -barlevel-background-color: rgba(255, 255, 255, 0.18);
+    -barlevel-active-background-color: #33d17a;
+    -slider-handle-radius: 5px;
+    color: #ffffff;
+}
+
+.mediadock-progress-slider.readonly {
+    -slider-handle-radius: 0px;
+}
+
+.mediadock-time-label {
+    color: rgba(255, 255, 255, 0.68);
+    font-size: 0.78em;
+    font-weight: 500;
+    min-width: 32px;
+}
+
+.mediadock-time-label.elapsed {
+    text-align: left;
+}
+
+.mediadock-time-label.duration {
+    text-align: right;
+}
+
 .mediadock-media-controls {
     spacing: 8px;
     padding-top: 2px;

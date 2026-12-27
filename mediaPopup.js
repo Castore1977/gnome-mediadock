@@ -11,6 +11,19 @@ const HIDE_DELAY_MS = 220;
 const POPUP_MARGIN_PX = 10;
 const VOLUME_SCROLL_STEP = 0.05;
 const VOLUME_SMOOTH_MAX_DELTA = 0.15;
+const PROGRESS_TICK_MS = 1000;
+const SEEK_SCROLL_STEP_US = 5_000_000;
+
+function formatTimeUs(us) {
+    const totalSec = Math.max(0, Math.floor(us / 1_000_000));
+    const hours = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad2 = n => (n < 10 ? `0${n}` : `${n}`);
+    if (hours > 0)
+        return `${hours}:${pad2(mins)}:${pad2(secs)}`;
+    return `${mins}:${pad2(secs)}`;
+}
 
 function volumeIconName(volume, muted) {
     if (muted || volume <= 0.001)
@@ -31,12 +44,16 @@ export class MediaPopup {
         this._hovered = false;
         this._updatingVolume = false;
         this._draggingSlider = false;
+        this._updatingProgress = false;
+        this._draggingProgress = false;
         this._anchorActor = null;
         this._currentApp = null;
         this._currentBusName = null;
         this._lastArtUrl = null;
+        this._lastPositionSyncKey = '';
         this._showTimeoutId = 0;
         this._hideTimeoutId = 0;
+        this._progressTickId = 0;
 
         this._buildUi();
         Main.layoutManager.uiGroup.add_child(this._actor);
@@ -63,7 +80,7 @@ export class MediaPopup {
 
         this._actor.connect('leave-event', () => {
             this._hovered = false;
-            if (!this._draggingSlider)
+            if (!this._isDragging())
                 this.scheduleHide();
             return Clutter.EVENT_PROPAGATE;
         });
@@ -109,6 +126,65 @@ export class MediaPopup {
         metaBox.add_child(this._artistLabel);
         header.add_child(metaBox);
         this._actor.add_child(header);
+
+        // Progress row: elapsed label + seek slider + duration label
+        this._progressRow = new St.BoxLayout({
+            style_class: 'mediadock-progress-row',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+
+        this._elapsedLabel = new St.Label({
+            style_class: 'mediadock-time-label elapsed',
+            text: '0:00',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        this._progressSlider = new Slider(0);
+        this._progressSlider.add_style_class_name('mediadock-progress-slider');
+        this._progressSlider.x_expand = true;
+        this._progressSlider.y_align = Clutter.ActorAlign.CENTER;
+        this._progressSlider.connect('notify::value', () => {
+            if (this._updatingProgress || !this._currentApp)
+                return;
+            const player = this._mpris.getPlayerForApp(this._currentApp);
+            if (!player || player.lengthUs <= 0)
+                return;
+            const targetUs = Math.round(this._progressSlider.value * player.lengthUs);
+            this._elapsedLabel.text = formatTimeUs(targetUs);
+            if (!this._draggingProgress && player.canSeek)
+                this._mpris.setPosition(player.busName, targetUs);
+        });
+        this._progressSlider.connect('drag-begin', () => {
+            this._draggingProgress = true;
+            this._cancelHide();
+        });
+        this._progressSlider.connect('drag-end', () => {
+            this._draggingProgress = false;
+            if (this._currentApp) {
+                const player = this._mpris.getPlayerForApp(this._currentApp);
+                if (player && player.lengthUs > 0 && player.canSeek) {
+                    const targetUs = Math.round(this._progressSlider.value * player.lengthUs);
+                    this._mpris.setPosition(player.busName, targetUs);
+                    this._applyProgressState(player, false);
+                }
+            }
+            if (!this._hovered)
+                this.scheduleHide();
+        });
+        this._progressSlider.connect('scroll-event', (_actor, event) => this._handleProgressScroll(event));
+
+        this._durationLabel = new St.Label({
+            style_class: 'mediadock-time-label duration',
+            text: '0:00',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        this._progressRow.add_child(this._elapsedLabel);
+        this._progressRow.add_child(this._progressSlider);
+        this._progressRow.add_child(this._durationLabel);
+        this._actor.add_child(this._progressRow);
 
         // Controls row: Prev / PlayPause / Next
         const controls = new St.BoxLayout({
@@ -249,17 +325,24 @@ export class MediaPopup {
 
         this._hideTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HIDE_DELAY_MS, () => {
             this._hideTimeoutId = 0;
-            if (!this._hovered && !this._draggingSlider)
+            if (!this._hovered && !this._isDragging())
                 this._hideNow();
             return GLib.SOURCE_REMOVE;
         });
     }
 
+    _isDragging() {
+        return this._draggingSlider || this._draggingProgress;
+    }
+
     hideImmediate() {
         this._cancelShow();
         this._cancelHide();
+        this._stopProgressTick();
         this._hovered = false;
         this._draggingSlider = false;
+        this._draggingProgress = false;
+        this._lastPositionSyncKey = '';
         this._volume?.unwatchAll();
         if (!this._visible)
             return;
@@ -333,6 +416,25 @@ export class MediaPopup {
         return Clutter.EVENT_STOP;
     }
 
+    _handleProgressScroll(event) {
+        if (!this._currentApp)
+            return Clutter.EVENT_PROPAGATE;
+        const player = this._mpris.getPlayerForApp(this._currentApp);
+        if (!player || player.lengthUs <= 0 || !player.canSeek)
+            return Clutter.EVENT_STOP;
+
+        const delta = this._scrollDeltaFromEvent(event);
+        if (delta === 0)
+            return Clutter.EVENT_STOP;
+
+        const stepSign = delta > 0 ? 1 : -1;
+        const currentUs = this._mpris.getEstimatedPositionUs(player);
+        const targetUs = Math.max(0, Math.min(player.lengthUs, currentUs + stepSign * SEEK_SCROLL_STEP_US));
+        this._mpris.setPosition(player.busName, targetUs);
+        this._applyProgressState(player);
+        return Clutter.EVENT_STOP;
+    }
+
     _scrollDeltaFromEvent(event) {
         const direction = event.get_scroll_direction();
         if (direction === Clutter.ScrollDirection.UP || direction === Clutter.ScrollDirection.RIGHT)
@@ -353,10 +455,11 @@ export class MediaPopup {
     _showNow(anchorActor, app, player) {
         this._anchorActor = anchorActor;
         this._currentApp = app;
-        this._updateContent(player, app);
 
         const wasVisible = this._visible;
         this._visible = true;
+        this._updateContent(player, app, true);
+
         this._actor.remove_all_transitions();
         this._actor.show();
         this._positionAbove(anchorActor);
@@ -374,7 +477,10 @@ export class MediaPopup {
         if (!this._visible)
             return;
         this._visible = false;
+        this._stopProgressTick();
         this._draggingSlider = false;
+        this._draggingProgress = false;
+        this._lastPositionSyncKey = '';
         this._volume?.unwatchAll();
         this._currentApp = null;
         this._currentBusName = null;
@@ -393,7 +499,7 @@ export class MediaPopup {
         this._onVisibilityChanged?.(false);
     }
 
-    _updateContent(player, app) {
+    _updateContent(player, app, forcePositionFetch = false) {
         this._currentBusName = player.busName;
 
         const title = player.title || player.identity || app.get_name();
@@ -417,8 +523,94 @@ export class MediaPopup {
         this._nextBtn.opacity = player.canGoNext ? 255 : 90;
 
         this._updateArt(player.artUrl);
+        this._updateProgressUi(player, forcePositionFetch);
         this._volume?.watchTarget(app, player);
         this._updateVolumeUi(app, player);
+    }
+
+    _updateProgressUi(player, forceFetch = false) {
+        const wasVisible = this._progressRow.visible;
+        const hasLength = Boolean(player && player.lengthUs > 0);
+        this._progressRow.visible = hasLength;
+
+        if (!hasLength) {
+            this._stopProgressTick();
+            if (wasVisible && this._visible && this._anchorActor)
+                this._positionAbove(this._anchorActor);
+            return;
+        }
+
+        const canSeek = Boolean(player.canSeek);
+        this._progressSlider.reactive = canSeek;
+        this._progressSlider.can_focus = canSeek;
+        if (canSeek)
+            this._progressSlider.remove_style_class_name('readonly');
+        else
+            this._progressSlider.add_style_class_name('readonly');
+
+        if (!this._draggingProgress)
+            this._applyProgressState(player);
+
+        const syncKey = `${player.busName}|${player.trackId}|${player.title}|${player.playbackStatus}`;
+        if (forceFetch || syncKey !== this._lastPositionSyncKey) {
+            this._lastPositionSyncKey = syncKey;
+            const targetBus = player.busName;
+            this._mpris.fetchPosition(targetBus, updatedPlayer => {
+                if (!this._visible || this._draggingProgress || this._currentBusName !== targetBus)
+                    return;
+                this._applyProgressState(updatedPlayer);
+            });
+        }
+
+        if (this._visible && player.playbackStatus === 'Playing')
+            this._startProgressTick();
+        else
+            this._stopProgressTick();
+
+        if (!wasVisible && this._visible && this._anchorActor)
+            this._positionAbove(this._anchorActor);
+    }
+
+    _applyProgressState(player, syncSlider = true) {
+        if (!player || player.lengthUs <= 0)
+            return;
+        const posUs = this._mpris.getEstimatedPositionUs(player);
+        const fraction = Math.max(0, Math.min(1, posUs / player.lengthUs));
+
+        this._elapsedLabel.text = formatTimeUs(posUs);
+        this._durationLabel.text = formatTimeUs(player.lengthUs);
+
+        if (syncSlider) {
+            this._updatingProgress = true;
+            this._progressSlider.value = fraction;
+            this._updatingProgress = false;
+        }
+    }
+
+    _startProgressTick() {
+        if (this._progressTickId)
+            return;
+        this._progressTickId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PROGRESS_TICK_MS, () => {
+            if (!this._visible || !this._currentApp) {
+                this._progressTickId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            const player = this._mpris.getPlayerForApp(this._currentApp);
+            if (!player || player.lengthUs <= 0 || player.playbackStatus !== 'Playing') {
+                this._progressTickId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            if (!this._draggingProgress)
+                this._applyProgressState(player);
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopProgressTick() {
+        if (this._progressTickId) {
+            GLib.Source.remove(this._progressTickId);
+            this._progressTickId = 0;
+        }
     }
 
     _updateVolumeUi(app, player) {
@@ -511,6 +703,7 @@ export class MediaPopup {
     destroy() {
         this._cancelShow();
         this._cancelHide();
+        this._stopProgressTick();
         this._volume?.unwatchAll();
         if (this._actor) {
             Main.layoutManager.uiGroup.remove_child(this._actor);

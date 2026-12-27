@@ -14,7 +14,7 @@ A lightweight bottom dock for **GNOME Shell** with **intellihide**, **hover MPRI
 
 - **Native Bottom Dock:** Shows pinned favorites, running applications, a focus/running indicator dot, and the Show Apps button.
 - **Intellihide:** Automatically hides when overlapped by windows and reappears on bottom-edge hover or when hovering the media popup.
-- **Hover MPRIS2 Media Controls:** Hovering any app exposing an MPRIS2 player (e.g., Spotify, Spotify Web, browsers, VLC) shows a compact media popup with artwork, track title, artist, play/pause/previous/next buttons, and an integrated **volume control** (per-app PipeWire/PulseAudio stream with MPRIS2/system fallback, mute toggle, slider, and mouse wheel / 2-finger trackpad scroll support on both the popup and the dock icon).
+- **Hover MPRIS2 Media Controls:** Hovering any app exposing an MPRIS2 player (e.g., Spotify, Spotify Web, browsers, VLC) shows a compact media popup with artwork, track title, artist, a **seekable progress bar** (automatically shown when the player exposes track duration, with drag/click/scroll scrubbing and zero background polling when hidden), play/pause/previous/next buttons, and an integrated **volume control** (per-app PipeWire/PulseAudio stream with MPRIS2/system fallback, mute toggle, slider, and mouse wheel / 2-finger trackpad scroll support on both the popup and the dock icon).
 - **Dual Status Dots:**
   - Left dot: application running (small white dot) / focused (elongated white bar).
   - Right dot: active MPRIS2 player (green when playing, blue when paused/stopped).
