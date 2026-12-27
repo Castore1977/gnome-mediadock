@@ -169,6 +169,7 @@ export class MprisManager {
             canGoNext: true,
             canGoPrevious: true,
             canControl: true,
+            volume: null,
             updatedAt: Date.now(),
         };
         this._players.set(busName, player);
@@ -300,6 +301,11 @@ export class MprisManager {
             player.canGoPrevious = Boolean(unpackVariantValue(dict.CanGoPrevious));
         if (dict.CanControl)
             player.canControl = Boolean(unpackVariantValue(dict.CanControl));
+        if (dict.Volume) {
+            const vol = unpackVariantValue(dict.Volume);
+            if (typeof vol === 'number' && Number.isFinite(vol) && vol >= 0)
+                player.volume = Math.max(0, Math.min(1, vol));
+        }
 
         if (dict.Metadata) {
             const meta = unpackVariantValue(dict.Metadata) || {};
@@ -442,6 +448,34 @@ export class MprisManager {
                     conn.call_finish(res);
                 } catch {
                     // Ignore if player rejected or closed
+                }
+            }
+        );
+    }
+
+    setVolume(busName, value) {
+        if (this._destroyed || !busName)
+            return;
+        const clamped = Math.max(0, Math.min(1, value));
+        this._bus.call(
+            busName,
+            MPRIS_PATH,
+            PROPS_IFACE,
+            'Set',
+            new GLib.Variant('(ssv)', [
+                MPRIS_PLAYER_IFACE,
+                'Volume',
+                new GLib.Variant('d', clamped),
+            ]),
+            null,
+            Gio.DBusCallFlags.NONE,
+            2000,
+            null,
+            (conn, res) => {
+                try {
+                    conn.call_finish(res);
+                } catch {
+                    // Ignore if player rejects writable Volume
                 }
             }
         );

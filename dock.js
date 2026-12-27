@@ -266,6 +266,16 @@ export class Dock {
             return Clutter.EVENT_PROPAGATE;
         });
 
+        btn.connect('scroll-event', (_actor, event) => {
+            if (this._menuOpen)
+                return Clutter.EVENT_PROPAGATE;
+            const player = this._mpris.getPlayerForApp(app);
+            if (!player)
+                return Clutter.EVENT_PROPAGATE;
+            this._hideTooltip();
+            return this._mediaPopup.handleDockScroll(btn, app, event);
+        });
+
         this._appButtons.set(appId, {btn, app, runningDot, mediaDot});
         return btn;
     }

@@ -4,17 +4,33 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
 const SHOW_DELAY_MS = 120;
 const HIDE_DELAY_MS = 220;
 const POPUP_MARGIN_PX = 10;
+const VOLUME_SCROLL_STEP = 0.05;
+const VOLUME_SMOOTH_MAX_DELTA = 0.15;
+
+function volumeIconName(volume, muted) {
+    if (muted || volume <= 0.001)
+        return 'audio-volume-muted-symbolic';
+    if (volume < 0.34)
+        return 'audio-volume-low-symbolic';
+    if (volume < 0.67)
+        return 'audio-volume-medium-symbolic';
+    return 'audio-volume-high-symbolic';
+}
 
 export class MediaPopup {
-    constructor(mprisManager, onVisibilityChanged) {
+    constructor(mprisManager, volumeController, onVisibilityChanged) {
         this._mpris = mprisManager;
+        this._volume = volumeController;
         this._onVisibilityChanged = onVisibilityChanged;
         this._visible = false;
         this._hovered = false;
+        this._updatingVolume = false;
+        this._draggingSlider = false;
         this._anchorActor = null;
         this._currentApp = null;
         this._currentBusName = null;
@@ -47,9 +63,12 @@ export class MediaPopup {
 
         this._actor.connect('leave-event', () => {
             this._hovered = false;
-            this.scheduleHide();
+            if (!this._draggingSlider)
+                this.scheduleHide();
             return Clutter.EVENT_PROPAGATE;
         });
+
+        this._actor.connect('scroll-event', (_actor, event) => this._handlePopupScroll(event));
 
         // Header: cover art + track metadata
         const header = new St.BoxLayout({
@@ -125,6 +144,65 @@ export class MediaPopup {
         controls.add_child(this._playPauseBtn);
         controls.add_child(this._nextBtn);
         this._actor.add_child(controls);
+
+        // Volume row: Mute button + Slider + Percentage label
+        this._volumeRow = new St.BoxLayout({
+            style_class: 'mediadock-volume-row',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        this._muteIcon = new St.Icon({
+            icon_name: 'audio-volume-medium-symbolic',
+            icon_size: 15,
+        });
+        this._muteBtn = new St.Button({
+            style_class: 'mediadock-volume-btn',
+            child: this._muteIcon,
+            can_focus: true,
+        });
+        this._muteBtn.connect('clicked', () => {
+            if (!this._currentApp)
+                return;
+            const player = this._mpris.getPlayerForApp(this._currentApp);
+            const state = this._volume?.toggleMute(this._currentApp, player);
+            if (state)
+                this._applyVolumeState(state);
+        });
+
+        this._volumeSlider = new Slider(0);
+        this._volumeSlider.add_style_class_name('mediadock-volume-slider');
+        this._volumeSlider.x_expand = true;
+        this._volumeSlider.y_align = Clutter.ActorAlign.CENTER;
+        this._volumeSlider.connect('notify::value', () => {
+            if (this._updatingVolume || !this._currentApp)
+                return;
+            const player = this._mpris.getPlayerForApp(this._currentApp);
+            const state = this._volume?.setVolume(this._currentApp, player, this._volumeSlider.value);
+            if (state)
+                this._applyVolumeState(state, false);
+        });
+        this._volumeSlider.connect('drag-begin', () => {
+            this._draggingSlider = true;
+            this._cancelHide();
+        });
+        this._volumeSlider.connect('drag-end', () => {
+            this._draggingSlider = false;
+            if (!this._hovered)
+                this.scheduleHide();
+        });
+        this._volumeSlider.connect('scroll-event', (_actor, event) => this._handlePopupScroll(event));
+
+        this._volumeLabel = new St.Label({
+            style_class: 'mediadock-volume-label',
+            text: '0%',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        this._volumeRow.add_child(this._muteBtn);
+        this._volumeRow.add_child(this._volumeSlider);
+        this._volumeRow.add_child(this._volumeLabel);
+        this._actor.add_child(this._volumeRow);
     }
 
     _createControlButton(iconName, isPrimary, onClicked) {
@@ -171,7 +249,7 @@ export class MediaPopup {
 
         this._hideTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HIDE_DELAY_MS, () => {
             this._hideTimeoutId = 0;
-            if (!this._hovered)
+            if (!this._hovered && !this._draggingSlider)
                 this._hideNow();
             return GLib.SOURCE_REMOVE;
         });
@@ -181,6 +259,8 @@ export class MediaPopup {
         this._cancelShow();
         this._cancelHide();
         this._hovered = false;
+        this._draggingSlider = false;
+        this._volume?.unwatchAll();
         if (!this._visible)
             return;
         this._visible = false;
@@ -202,6 +282,72 @@ export class MediaPopup {
             return;
         }
         this._updateContent(player, this._currentApp);
+    }
+
+    refreshVolumeIfVisible() {
+        if (!this._visible || !this._currentApp || this._draggingSlider)
+            return;
+        const player = this._mpris.getPlayerForApp(this._currentApp);
+        if (!player)
+            return;
+        this._volume?.watchTarget(this._currentApp, player);
+        this._updateVolumeUi(this._currentApp, player);
+    }
+
+    handleDockScroll(anchorActor, app, event) {
+        const player = this._mpris.getPlayerForApp(app);
+        if (!player)
+            return Clutter.EVENT_PROPAGATE;
+
+        const delta = this._scrollDeltaFromEvent(event);
+        if (delta === 0)
+            return Clutter.EVENT_STOP;
+
+        const state = this._volume?.adjustVolume(app, player, delta);
+        this._cancelHide();
+        this._cancelShow();
+
+        if (!this._visible || this._currentApp !== app) {
+            this._showNow(anchorActor, app, player);
+            if (state)
+                this._applyVolumeState(state);
+        } else {
+            this._anchorActor = anchorActor;
+            if (state)
+                this._applyVolumeState(state);
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _handlePopupScroll(event) {
+        if (!this._currentApp)
+            return Clutter.EVENT_PROPAGATE;
+        const delta = this._scrollDeltaFromEvent(event);
+        if (delta === 0)
+            return Clutter.EVENT_STOP;
+
+        const player = this._mpris.getPlayerForApp(this._currentApp);
+        const state = this._volume?.adjustVolume(this._currentApp, player, delta);
+        if (state)
+            this._applyVolumeState(state);
+        return Clutter.EVENT_STOP;
+    }
+
+    _scrollDeltaFromEvent(event) {
+        const direction = event.get_scroll_direction();
+        if (direction === Clutter.ScrollDirection.UP || direction === Clutter.ScrollDirection.RIGHT)
+            return VOLUME_SCROLL_STEP;
+        if (direction === Clutter.ScrollDirection.DOWN || direction === Clutter.ScrollDirection.LEFT)
+            return -VOLUME_SCROLL_STEP;
+        if (direction === Clutter.ScrollDirection.SMOOTH) {
+            const [dx, dy] = event.get_scroll_delta();
+            const raw = Math.abs(dy) >= Math.abs(dx) ? -dy : dx;
+            if (raw === 0)
+                return 0;
+            const scaled = raw * VOLUME_SCROLL_STEP;
+            return Math.max(-VOLUME_SMOOTH_MAX_DELTA, Math.min(VOLUME_SMOOTH_MAX_DELTA, scaled));
+        }
+        return 0;
     }
 
     _showNow(anchorActor, app, player) {
@@ -228,6 +374,8 @@ export class MediaPopup {
         if (!this._visible)
             return;
         this._visible = false;
+        this._draggingSlider = false;
+        this._volume?.unwatchAll();
         this._currentApp = null;
         this._currentBusName = null;
         this._anchorActor = null;
@@ -269,6 +417,33 @@ export class MediaPopup {
         this._nextBtn.opacity = player.canGoNext ? 255 : 90;
 
         this._updateArt(player.artUrl);
+        this._volume?.watchTarget(app, player);
+        this._updateVolumeUi(app, player);
+    }
+
+    _updateVolumeUi(app, player) {
+        const state = this._volume?.getState(app, player);
+        if (!state) {
+            this._volumeRow.visible = false;
+            return;
+        }
+        this._volumeRow.visible = true;
+        this._applyVolumeState(state);
+    }
+
+    _applyVolumeState(state, syncSlider = true) {
+        const vol = Math.max(0, Math.min(1, state.volume));
+        const effectiveVol = state.muted ? 0 : vol;
+        const pct = Math.round(effectiveVol * 100);
+
+        this._muteIcon.icon_name = volumeIconName(vol, state.muted);
+        this._volumeLabel.text = `${pct}%`;
+
+        if (syncSlider) {
+            this._updatingVolume = true;
+            this._volumeSlider.value = effectiveVol;
+            this._updatingVolume = false;
+        }
     }
 
     _updateArt(artUrl) {
@@ -336,12 +511,14 @@ export class MediaPopup {
     destroy() {
         this._cancelShow();
         this._cancelHide();
+        this._volume?.unwatchAll();
         if (this._actor) {
             Main.layoutManager.uiGroup.remove_child(this._actor);
             this._actor.destroy();
             this._actor = null;
         }
         this._mpris = null;
+        this._volume = null;
         this._onVisibilityChanged = null;
     }
 }

@@ -4,8 +4,11 @@ import {Dock} from './dock.js';
 import {Intellihide} from './intellihide.js';
 import {MediaPopup} from './mediaPopup.js';
 import {MprisManager} from './mpris.js';
+import {VolumeController} from './volume.js';
 
 export default class MediaDockExtension extends Extension {
+    _startupOverviewHandled = false;
+
     enable() {
         this._settings = this.getSettings();
         this._startupCompleteId = 0;
@@ -17,7 +20,11 @@ export default class MediaDockExtension extends Extension {
             this._dock?.refreshMediaIndicators();
         });
 
-        this._mediaPopup = new MediaPopup(this._mpris, () => {
+        this._volume = new VolumeController(this._mpris, () => {
+            this._mediaPopup?.refreshVolumeIfVisible();
+        });
+
+        this._mediaPopup = new MediaPopup(this._mpris, this._volume, () => {
             this._intellihide?.update();
         });
 
@@ -31,17 +38,29 @@ export default class MediaDockExtension extends Extension {
     }
 
     _applyStartupOverviewPolicy() {
+        if (this._startupOverviewHandled)
+            return;
+        this._startupOverviewHandled = true;
+
         if (!this._settings.get_boolean('disable-overview-on-startup'))
             return;
-        if (!Main.layoutManager._startingUp)
-            return;
 
-        this._originalHasOverview = Main.sessionMode.hasOverview;
-        Main.sessionMode.hasOverview = false;
+        if (Main.layoutManager._startingUp) {
+            if (!Main.overview.visible && !Main.overview.visibleTarget) {
+                this._originalHasOverview = Main.sessionMode.hasOverview;
+                Main.sessionMode.hasOverview = false;
+            } else {
+                Main.overview.hide();
+            }
 
-        this._startupCompleteId = Main.layoutManager.connect('startup-complete', () => {
-            this._restoreStartupOverviewPolicy();
-        });
+            this._startupCompleteId = Main.layoutManager.connect('startup-complete', () => {
+                this._restoreStartupOverviewPolicy();
+                if (Main.overview.visible || Main.overview.visibleTarget)
+                    Main.overview.hide();
+            });
+        } else if (Main.overview.visible || Main.overview.visibleTarget) {
+            Main.overview.hide();
+        }
     }
 
     _restoreStartupOverviewPolicy() {
@@ -66,6 +85,9 @@ export default class MediaDockExtension extends Extension {
 
         this._mediaPopup?.destroy();
         this._mediaPopup = null;
+
+        this._volume?.destroy();
+        this._volume = null;
 
         this._mpris?.destroy();
         this._mpris = null;
